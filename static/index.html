@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="ca">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Els 4 Colors de la Meva Personalitat — Tutoria</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href="/" class="brand">
+        <span class="color-dots" aria-hidden="true">
+          <span class="dot-vermell"></span>
+          <span class="dot-groc"></span>
+          <span class="dot-verd"></span>
+          <span class="dot-blau"></span>
+        </span>
+        <span>Els 4 Colors de la Personalitat</span>
+      </a>
+      <div class="nav-actions">
+        <a href="/professor" class="btn btn-secondary btn-sm">Panell del Professorat</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 1. PANTALLA D'ACCÉS -->
+    <section id="step-welcome" class="card">
+      <h1>Descobreix el teu color i forma equip</h1>
+      <p class="muted">
+        Respon aquest qüestionari de <strong>48 afirmacions</strong> puntuant de l'<strong>1 (Poc)</strong> al
+        <strong>4 (Molt)</strong> com et descriuen habitualment. No hi ha respostes bones ni dolentes!
+      </p>
+
+      <div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin:1rem 0 0.25rem;">
+        <span class="badge badge-vermell">Vermell · Acció</span>
+        <span class="badge badge-groc">Groc · Creativitat</span>
+        <span class="badge badge-verd">Verd · Empatia</span>
+        <span class="badge badge-blau">Blau · Anàlisi</span>
+      </div>
+
+      <form id="welcome-form" class="form-grid">
+        <div class="form-grid form-grid-2" style="margin-top:0;">
+          <div class="field">
+            <label for="student-name">Nom i cognoms *</label>
+            <input id="student-name" type="text" required minlength="2" maxlength="120" placeholder="Ex: Laia Puigdomènech">
+          </div>
+          <div class="field">
+            <label for="class-group">Curs / Grup (opcional)</label>
+            <input id="class-group" type="text" maxlength="60" placeholder="Ex: 3r ESO A">
+          </div>
+        </div>
+        <div class="field">
+          <label for="access-code">Codi d'accés de la sessió *</label>
+          <input id="access-code" type="text" required maxlength="64" placeholder="Introdueix el codi que t'ha dit el professorat" autocomplete="off">
+        </div>
+        <div>
+          <button type="submit" id="start-btn" class="btn btn-primary" style="width:100%;">
+            Començar el test
+          </button>
+        </div>
+      </form>
+
+      <div id="welcome-error" class="alert alert-error hidden"></div>
+    </section>
+
+    <!-- 2. QÜESTIONARI -->
+    <section id="step-quiz" class="card hidden">
+      <div class="progress-wrap">
+        <div class="progress-meta">
+          <span id="progress-label">Pregunta 1 de 48</span>
+          <span id="progress-pct">0%</span>
+        </div>
+        <div class="progress-track">
+          <div id="progress-fill" class="progress-fill"></div>
+        </div>
+      </div>
+
+      <div class="question-box">
+        <span id="question-num" class="question-num">Ítem 1</span>
+        <p id="question-text" class="question-text"></p>
+        <p id="question-hint" class="question-hint hidden"></p>
+      </div>
+
+      <div class="scale-grid" role="group" aria-label="Puntuació d'1 a 4">
+        <button type="button" class="scale-btn" data-val="1">
+          <span class="scale-num">1</span>
+          <span class="scale-label">Poc</span>
+        </button>
+        <button type="button" class="scale-btn" data-val="2">
+          <span class="scale-num">2</span>
+          <span class="scale-label">Mig</span>
+        </button>
+        <button type="button" class="scale-btn" data-val="3">
+          <span class="scale-num">3</span>
+          <span class="scale-label">Bastant</span>
+        </button>
+        <button type="button" class="scale-btn" data-val="4">
+          <span class="scale-num">4</span>
+          <span class="scale-label">Molt</span>
+        </button>
+      </div>
+
+      <div id="quiz-error" class="alert alert-error hidden"></div>
+
+      <div class="quiz-footer">
+        <button type="button" id="prev-btn" class="btn btn-secondary">← Anterior</button>
+        <span class="muted small">Consell: també pots prémer les tecles 1, 2, 3 o 4</span>
+        <div style="display:flex; gap:0.5rem;">
+          <button type="button" id="next-btn" class="btn btn-secondary">Següent →</button>
+          <button type="button" id="submit-btn" class="btn btn-primary hidden">Finalitzar i veure resultats</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. RESULTATS -->
+    <section id="step-results" class="hidden">
+      <div class="alert alert-success" style="margin-top:0; margin-bottom:1.25rem;">
+        ✓ <strong>Resultats enviats correctament!</strong> El teu professorat ja els ha rebut per organitzar els grups cooperatius.
+      </div>
+
+      <div id="result-hero" class="hero-result"></div>
+
+      <div class="card">
+        <div class="results-grid">
+          <div>
+            <h2>Puntuacions i estadístiques</h2>
+            <div id="result-bars"></div>
+            <div class="table-wrap" style="margin-top:1rem;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Color</th>
+                    <th>Suma</th>
+                    <th>Distribució</th>
+                    <th>% Ocupació</th>
+                  </tr>
+                </thead>
+                <tbody id="result-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+          <div style="display:flex; flex-direction:column; align-items:center;">
+            <h2>Mapa dels 4 colors</h2>
+            <div id="radar-container" style="width:100%; max-width:300px;"></div>
+            <p id="total-summary" class="muted small" style="text-align:center; margin-top:0.5rem;"></p>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Desglossament dels teus trets per color</h2>
+        <p class="muted small">Aquí tens les 14 puntuacions que configuren cadascun dels 4 colors (igual que a les fulles de càlcul):</p>
+        <div id="trait-tabs" class="tabs"></div>
+        <div id="trait-list" class="traits-list"></div>
+      </div>
+
+      <div style="margin-top:1.25rem; text-align:center;">
+        <button type="button" id="restart-btn" class="btn btn-secondary">Tornar a la pantalla inicial</button>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

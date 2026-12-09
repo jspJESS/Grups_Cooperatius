@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="ca">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Panell del Professorat — Els 4 Colors</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href="/" class="brand">
+        <span class="color-dots" aria-hidden="true">
+          <span class="dot-vermell"></span>
+          <span class="dot-groc"></span>
+          <span class="dot-verd"></span>
+          <span class="dot-blau"></span>
+        </span>
+        <span>Panell del Professorat · Grups Cooperatius</span>
+      </a>
+      <div class="nav-actions">
+        <a href="/" class="btn btn-secondary btn-sm">Vista d'alumnat</a>
+        <button type="button" id="logout-btn" class="btn btn-secondary btn-sm hidden">Tancar sessió</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container-wide">
+    <!-- LOGIN PROFESSORAT -->
+    <section id="login-view" class="card" style="max-width:480px; margin:2rem auto;">
+      <h1>Accés del professorat</h1>
+      <p class="muted">Introdueix la clau de professorat per veure els resultats en directe i generar els grups cooperatius.</p>
+      <div id="default-key-warning" class="alert alert-warn hidden">
+        Estàs fent servir la clau per defecte (<code>profe1234</code>). Recorda configurar la variable d'entorn <code>TEACHER_KEY</code> abans d'obrir-ho als alumnes.
+      </div>
+      <form id="login-form" class="form-grid">
+        <div class="field">
+          <label for="teacher-key">Clau de professorat</label>
+          <input id="teacher-key" type="password" required placeholder="Introdueix la clau">
+        </div>
+        <button type="submit" class="btn btn-primary">Entrar al panell</button>
+      </form>
+      <div id="login-error" class="alert alert-error hidden"></div>
+    </section>
+
+    <!-- PANELL PRINCIPAL -->
+    <section id="dashboard-view" class="hidden">
+      <!-- Configuració de sessió -->
+      <div class="card no-print">
+        <div class="toolbar" style="margin-bottom:0;">
+          <div>
+            <h2 style="margin-bottom:0.2rem;">Control de la sessió de tutoria</h2>
+            <p class="muted small" style="margin:0;">Comparteix el codi o l'enllaç directe amb els alumnes el dia de la sessió.</p>
+          </div>
+          <div class="toolbar-group">
+            <button type="button" id="copy-link-btn" class="btn btn-secondary btn-sm">Copiar enllaç amb codi</button>
+            <button type="button" id="refresh-btn" class="btn btn-secondary btn-sm">Actualitzar dades</button>
+          </div>
+        </div>
+
+        <form id="config-form" class="toolbar-group" style="margin-top:1rem;">
+          <div class="field" style="min-width:210px;">
+            <label for="cfg-access-code">Codi d'accés per als alumnes</label>
+            <input id="cfg-access-code" type="text" required maxlength="64">
+          </div>
+          <div class="field" style="min-width:170px;">
+            <label for="cfg-is-open">Estat del test</label>
+            <select id="cfg-is-open">
+              <option value="true">Obert (accepta respostes)</option>
+              <option value="false">Tancat (no accepta respostes)</option>
+            </select>
+          </div>
+          <button type="submit" class="btn btn-primary">Desar configuració</button>
+        </form>
+        <div id="config-msg" class="alert alert-success hidden"></div>
+      </div>
+
+      <!-- KPIs -->
+      <div class="kpi-grid no-print" style="margin-top:1.25rem;">
+        <div class="kpi-card">
+          <div id="kpi-total" class="kpi-value">0</div>
+          <div class="kpi-label">Alumnes totals</div>
+        </div>
+        <div class="kpi-card" style="border-top:4px solid var(--vermell);">
+          <div id="kpi-vermell" class="kpi-value">0</div>
+          <div class="kpi-label">Predominant Vermell</div>
+        </div>
+        <div class="kpi-card" style="border-top:4px solid #eab308;">
+          <div id="kpi-groc" class="kpi-value">0</div>
+          <div class="kpi-label">Predominant Groc</div>
+        </div>
+        <div class="kpi-card" style="border-top:4px solid var(--verd);">
+          <div id="kpi-verd" class="kpi-value">0</div>
+          <div class="kpi-label">Predominant Verd</div>
+        </div>
+        <div class="kpi-card" style="border-top:4px solid var(--blau);">
+          <div id="kpi-blau" class="kpi-value">0</div>
+          <div class="kpi-label">Predominant Blau</div>
+        </div>
+      </div>
+
+      <!-- GENERADOR DE GRUPS COOPERATIUS -->
+      <div class="card">
+        <div class="toolbar no-print">
+          <div>
+            <h2 style="margin-bottom:0.2rem;">Generador de grups cooperatius</h2>
+            <p class="muted small" style="margin:0;">Crea equips barrejant colors equilibradament i ajusta'ls manualment si cal.</p>
+          </div>
+          <div class="toolbar-group">
+            <div class="field">
+              <label for="group-class-filter">Curs / Grup</label>
+              <select id="group-class-filter">
+                <option value="">Tots els grups</option>
+              </select>
+            </div>
+            <div class="field" style="width:125px;">
+              <label for="group-size">Mida d'equip</label>
+              <input id="group-size" type="number" min="2" max="10" value="4">
+            </div>
+            <div class="field">
+              <label for="group-mode">Estratègia</label>
+              <select id="group-mode">
+                <option value="balanced">Equilibrats per colors</option>
+                <option value="homogeneous">Mateix color (homogenis)</option>
+              </select>
+            </div>
+            <button type="button" id="generate-groups-btn" class="btn btn-primary">Generar grups</button>
+          </div>
+        </div>
+
+        <div id="groups-actions" class="toolbar-group no-print hidden" style="margin-bottom:0.75rem;">
+          <button type="button" id="export-groups-btn" class="btn btn-secondary btn-sm">Exportar grups (CSV)</button>
+          <button type="button" id="print-groups-btn" class="btn btn-secondary btn-sm">Imprimir equips</button>
+        </div>
+
+        <div id="groups-container" class="groups-grid">
+          <p class="muted small">Prem <strong>Generar grups</strong> quan tinguis respostes per veure la proposta d'equips.</p>
+        </div>
+      </div>
+
+      <!-- TAULA DE RESULTATS -->
+      <div class="card no-print">
+        <div class="toolbar">
+          <div>
+            <h2 style="margin-bottom:0.2rem;">Respostes rebudes</h2>
+            <p class="muted small" style="margin:0;">Clica sobre un alumne per veure tot el detall o exporta la taula a Excel (CSV).</p>
+          </div>
+          <div class="toolbar-group">
+            <input id="search-student" type="search" placeholder="Cerca per nom..." style="padding:0.45rem 0.75rem; border:1px solid var(--border); border-radius:8px;">
+            <select id="filter-color" style="padding:0.45rem 0.75rem; border:1px solid var(--border); border-radius:8px;">
+              <option value="">Tots els colors</option>
+              <option value="vermell">Vermell</option>
+              <option value="groc">Groc</option>
+              <option value="verd">Verd</option>
+              <option value="blau">Blau</option>
+            </select>
+            <button type="button" id="export-csv-btn" class="btn btn-secondary btn-sm">Exportar CSV (Excel)</button>
+            <button type="button" id="clear-all-btn" class="btn btn-danger btn-sm">Esborrar llista</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Alumne/a</th>
+                <th>Grup</th>
+                <th>Color predominant</th>
+                <th>2n color</th>
+                <th>Vermell</th>
+                <th>Groc</th>
+                <th>Verd</th>
+                <th>Blau</th>
+                <th>Accions</th>
+              </tr>
+            </thead>
+            <tbody id="submissions-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- MODAL DETALL ALUMNE -->
+  <div id="detail-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:1rem; margin-bottom:1rem;">
+        <h2 id="modal-title" style="margin:0;">Detall de l'alumne/a</h2>
+        <button type="button" id="close-modal-btn" class="btn btn-secondary btn-sm">Tancar</button>
+      </div>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+
+  <script src="/static/professor.js"></script>
+</body>
+</html>
