@@ -11,12 +11,14 @@
     classGroups: [],
     groups: [],
     accessCode: "",
+    backend: "sqlite",
   };
 
   const els = {
     loginView: document.getElementById("login-view"),
     dashboardView: document.getElementById("dashboard-view"),
     defaultKeyWarning: document.getElementById("default-key-warning"),
+    persistenceBanner: document.getElementById("persistence-banner"),
     loginForm: document.getElementById("login-form"),
     teacherKey: document.getElementById("teacher-key"),
     loginError: document.getElementById("login-error"),
@@ -36,10 +38,20 @@
     groupSize: document.getElementById("group-size"),
     groupMode: document.getElementById("group-mode"),
     generateGroupsBtn: document.getElementById("generate-groups-btn"),
+    groupsSavedStatus: document.getElementById("groups-saved-status"),
     groupsActions: document.getElementById("groups-actions"),
     groupsContainer: document.getElementById("groups-container"),
     exportGroupsBtn: document.getElementById("export-groups-btn"),
     printGroupsBtn: document.getElementById("print-groups-btn"),
+    clearGroupsBtn: document.getElementById("clear-groups-btn"),
+    backupJsonBtn: document.getElementById("backup-json-btn"),
+    restoreJsonBtn: document.getElementById("restore-json-btn"),
+    importCsvBtn: document.getElementById("import-csv-btn"),
+    importGroupsCsvBtn: document.getElementById("import-groups-csv-btn"),
+    restoreJsonInput: document.getElementById("restore-json-input"),
+    importCsvInput: document.getElementById("import-csv-input"),
+    importGroupsCsvInput: document.getElementById("import-groups-csv-input"),
+    backupMsg: document.getElementById("backup-msg"),
     searchStudent: document.getElementById("search-student"),
     filterColor: document.getElementById("filter-color"),
     exportCsvBtn: document.getElementById("export-csv-btn"),
@@ -59,9 +71,29 @@
       .replaceAll('"', "&quot;");
   }
 
+  function renderPersistenceBanner(backend) {
+    state.backend = backend;
+    if (backend === "postgresql") {
+      els.persistenceBanner.className = "alert alert-success no-print";
+      els.persistenceBanner.innerHTML =
+        "✓ <strong>Base de dades permanent connectada (PostgreSQL).</strong> Els resultats i els grups cooperatius queden desats encara que el servidor es reiniciï.";
+    } else {
+      els.persistenceBanner.className = "alert alert-warn no-print";
+      els.persistenceBanner.innerHTML =
+        "⚠ <strong>Mode SQLite local (temporal al pla gratuït de Render).</strong> Per conservar dades entre dies sense reiniciar-se, configura <code>DATABASE_URL</code> (PostgreSQL gratuït) o descarrega una còpia <code>.json</code> abans de tancar.";
+    }
+  }
+
+  function showBackupMessage(text, isError = false) {
+    els.backupMsg.className = `alert ${isError ? "alert-error" : "alert-success"}`;
+    els.backupMsg.textContent = text;
+    els.backupMsg.classList.remove("hidden");
+  }
+
   async function init() {
     const res = await fetch("/api/teacher/status");
     const status = await res.json();
+    renderPersistenceBanner(status.backend || "sqlite");
     if (status.using_default_key) {
       els.defaultKeyWarning.classList.remove("hidden");
     }
@@ -99,7 +131,7 @@
     els.loginView.classList.add("hidden");
     els.dashboardView.classList.remove("hidden");
     els.logoutBtn.classList.remove("hidden");
-    await Promise.all([loadConfig(), loadSubmissions()]);
+    await Promise.all([loadConfig(), loadSubmissions(), loadSavedGroups()]);
   }
 
   async function loadConfig() {
@@ -109,6 +141,7 @@
     state.accessCode = cfg.access_code;
     els.cfgAccessCode.value = cfg.access_code;
     els.cfgIsOpen.value = String(cfg.is_open);
+    if (cfg.backend) renderPersistenceBanner(cfg.backend);
   }
 
   els.configForm.addEventListener("submit", async (e) => {
@@ -152,7 +185,6 @@
     state.submissions = data.submissions;
     state.classGroups = data.class_groups;
 
-    // Actualitza filtre de grups preservant selecció
     const prevVal = els.groupClassFilter.value;
     els.groupClassFilter.innerHTML =
       `<option value="">Tots els grups</option>` +
@@ -170,8 +202,31 @@
     renderTable();
   }
 
-  els.refreshBtn.addEventListener("click", loadSubmissions);
-  els.groupClassFilter.addEventListener("change", loadSubmissions);
+  async function loadSavedGroups() {
+    const classGroup = els.groupClassFilter.value;
+    const query = classGroup ? `?class_group=${encodeURIComponent(classGroup)}` : "";
+    const res = await fetch(`/api/teacher/groups${query}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    state.groups = data.groups || [];
+    updateSavedStatus(data.updated_at);
+    renderGroups();
+  }
+
+  function updateSavedStatus(updatedAt) {
+    if (!state.groups.length || !updatedAt) {
+      els.groupsSavedStatus.textContent = "";
+      return;
+    }
+    els.groupsSavedStatus.textContent = `· Equips desats (${updatedAt.replace("T", " ").slice(0, 16)} UTC)`;
+  }
+
+  els.refreshBtn.addEventListener("click", async () => {
+    await Promise.all([loadSubmissions(), loadSavedGroups()]);
+  });
+  els.groupClassFilter.addEventListener("change", async () => {
+    await Promise.all([loadSubmissions(), loadSavedGroups()]);
+  });
   els.searchStudent.addEventListener("input", renderTable);
   els.filterColor.addEventListener("change", renderTable);
 
@@ -230,23 +285,28 @@
   function openDetailModal(sub) {
     els.modalTitle.textContent = `${sub.student_name}${sub.class_group ? ` (${sub.class_group})` : ""}`;
     const rows = sub.colors
-      .map(
-        (c) => `
+      .map((c) => {
+        const traitsHtml =
+          c.traits && c.traits.length
+            ? `<div class="traits-list" style="margin-top:0.4rem;">
+                ${c.traits
+                  .map(
+                    (t) =>
+                      `<div class="trait-item"><span>${escapeHtml(t.trait)}</span><span class="trait-score">${t.value}</span></div>`
+                  )
+                  .join("")}
+              </div>`
+            : `<p class="small muted" style="margin:0.25rem 0 0;">Registre importat des de CSV (resum per color).</p>`;
+
+        return `
       <div style="margin-bottom:0.85rem;">
         <div class="bar-header">
           <span class="badge badge-${c.key}">${escapeHtml(c.name)}</span>
           <span>${c.score} / ${c.max_score} pts · ${c.occupancy_pct}% ocupació · ${c.share_pct}% distribució</span>
         </div>
-        <div class="traits-list" style="margin-top:0.4rem;">
-          ${c.traits
-            .map(
-              (t) =>
-                `<div class="trait-item"><span>${escapeHtml(t.trait)}</span><span class="trait-score">${t.value}</span></div>`
-            )
-            .join("")}
-        </div>
-      </div>`
-      )
+        ${traitsHtml}
+      </div>`;
+      })
       .join("");
 
     els.modalBody.innerHTML = `
@@ -279,13 +339,13 @@
     const res = await fetch(`/api/teacher/submissions${query}`, { method: "DELETE" });
     if (res.ok) {
       state.groups = [];
-      els.groupsContainer.innerHTML = `<p class="muted small">Llista buidada.</p>`;
-      els.groupsActions.classList.add("hidden");
+      updateSavedStatus(null);
+      renderGroups();
       await loadSubmissions();
     }
   });
 
-  // --- GENERADOR DE GRUPS ---
+  // --- GENERADOR DE GRUPS PERSISTENTS ---
   els.generateGroupsBtn.addEventListener("click", async () => {
     const res = await fetch("/api/teacher/groups", {
       method: "POST",
@@ -302,12 +362,28 @@
       return;
     }
     state.groups = data.groups;
+    updateSavedStatus(data.updated_at);
     renderGroups();
   });
 
+  async function persistCurrentGroups() {
+    const res = await fetch("/api/teacher/groups", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        class_group: els.groupClassFilter.value,
+        groups: state.groups,
+      }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      updateSavedStatus(data.updated_at);
+    }
+  }
+
   function renderGroups() {
     if (!state.groups.length) {
-      els.groupsContainer.innerHTML = `<p class="muted small">No hi ha prou alumnes per generar grups.</p>`;
+      els.groupsContainer.innerHTML = `<p class="muted small">Prem <strong>Generar grups</strong> quan tinguis respostes per veure i desar la proposta d'equips.</p>`;
       els.groupsActions.classList.add("hidden");
       return;
     }
@@ -353,15 +429,31 @@
       const fromGroup = Number(sel.dataset.fromGroup);
       const memberIdx = Number(sel.dataset.memberIdx);
       sel.value = String(fromGroup);
-      sel.addEventListener("change", () => {
+      sel.addEventListener("change", async () => {
         const toGroup = Number(sel.value);
         if (toGroup === fromGroup) return;
         const [moved] = state.groups[fromGroup].members.splice(memberIdx, 1);
         state.groups[toGroup].members.push(moved);
+        state.groups.forEach((g) => {
+          g.size = g.members.length;
+        });
         renderGroups();
+        await persistCurrentGroups();
       });
     });
   }
+
+  els.clearGroupsBtn.addEventListener("click", async () => {
+    if (!window.confirm("Vols esborrar els equips desats d'aquesta vista?")) return;
+    const classGroup = els.groupClassFilter.value;
+    const query = classGroup ? `?class_group=${encodeURIComponent(classGroup)}` : "";
+    const res = await fetch(`/api/teacher/groups${query}`, { method: "DELETE" });
+    if (res.ok) {
+      state.groups = [];
+      updateSavedStatus(null);
+      renderGroups();
+    }
+  });
 
   els.exportGroupsBtn.addEventListener("click", async () => {
     const res = await fetch("/api/teacher/groups/export.csv", {
@@ -382,6 +474,94 @@
   });
 
   els.printGroupsBtn.addEventListener("click", () => window.print());
+
+  // --- CÒPIA DE SEGURETAT I IMPORTACIÓ ---
+  els.backupJsonBtn.addEventListener("click", () => {
+    window.location.href = "/api/teacher/backup.json";
+  });
+
+  els.restoreJsonBtn.addEventListener("click", () => {
+    els.restoreJsonInput.value = "";
+    els.restoreJsonInput.click();
+  });
+
+  els.restoreJsonInput.addEventListener("change", async () => {
+    const file = els.restoreJsonInput.files[0];
+    if (!file) return;
+    const replaceExisting = window.confirm(
+      "Vols SUBSTITUIR les dades actuals per les de la còpia? (Acceptar = Substituir · Cancel·lar = Afegir-les a les existents)"
+    );
+    const content = await file.text();
+    const res = await fetch("/api/teacher/restore.json", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content, replace_existing: replaceExisting }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showBackupMessage(data.detail || "No s'ha pogut restaurar la còpia.", true);
+      return;
+    }
+    showBackupMessage(
+      `✓ Còpia restaurada: ${data.imported_submissions} alumnes i ${data.restored_group_sets} conjunts d'equips.`
+    );
+    await Promise.all([loadConfig(), loadSubmissions(), loadSavedGroups()]);
+  });
+
+  els.importCsvBtn.addEventListener("click", () => {
+    els.importCsvInput.value = "";
+    els.importCsvInput.click();
+  });
+
+  els.importCsvInput.addEventListener("change", async () => {
+    const file = els.importCsvInput.files[0];
+    if (!file) return;
+    const content = await file.text();
+    const res = await fetch("/api/teacher/import-csv", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        content,
+        class_group: els.groupClassFilter.value,
+        replace_existing: false,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showBackupMessage(data.detail || "No s'ha pogut importar el CSV de resultats.", true);
+      return;
+    }
+    showBackupMessage(`✓ Importats ${data.imported} alumnes des del CSV.`);
+    await loadSubmissions();
+  });
+
+  els.importGroupsCsvBtn.addEventListener("click", () => {
+    els.importGroupsCsvInput.value = "";
+    els.importGroupsCsvInput.click();
+  });
+
+  els.importGroupsCsvInput.addEventListener("change", async () => {
+    const file = els.importGroupsCsvInput.files[0];
+    if (!file) return;
+    const content = await file.text();
+    const res = await fetch("/api/teacher/import-groups-csv", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        content,
+        class_group: els.groupClassFilter.value,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showBackupMessage(data.detail || "No s'ha pogut importar el CSV d'equips.", true);
+      return;
+    }
+    state.groups = data.groups;
+    updateSavedStatus(data.updated_at);
+    renderGroups();
+    showBackupMessage(`✓ Importats i desats ${data.total_groups} equips cooperatius des del CSV.`);
+  });
 
   init();
 })();

@@ -45,6 +45,9 @@
 
     <!-- PANELL PRINCIPAL -->
     <section id="dashboard-view" class="hidden">
+      <!-- Estat de persistència -->
+      <div id="persistence-banner" class="alert no-print" style="margin-top:0; margin-bottom:1.25rem;"></div>
+
       <!-- Configuració de sessió -->
       <div class="card no-print">
         <div class="toolbar" style="margin-bottom:0;">
@@ -104,7 +107,10 @@
         <div class="toolbar no-print">
           <div>
             <h2 style="margin-bottom:0.2rem;">Generador de grups cooperatius</h2>
-            <p class="muted small" style="margin:0;">Crea equips barrejant colors equilibradament i ajusta'ls manualment si cal.</p>
+            <p class="muted small" style="margin:0;">
+              Crea equips barrejant colors equilibradament. Qualsevol canvi es desa automàticament.
+              <span id="groups-saved-status" style="font-weight:600;"></span>
+            </p>
           </div>
           <div class="toolbar-group">
             <div class="field">
@@ -131,11 +137,34 @@
         <div id="groups-actions" class="toolbar-group no-print hidden" style="margin-bottom:0.75rem;">
           <button type="button" id="export-groups-btn" class="btn btn-secondary btn-sm">Exportar grups (CSV)</button>
           <button type="button" id="print-groups-btn" class="btn btn-secondary btn-sm">Imprimir equips</button>
+          <button type="button" id="clear-groups-btn" class="btn btn-danger btn-sm">Esborrar equips desats</button>
         </div>
 
         <div id="groups-container" class="groups-grid">
-          <p class="muted small">Prem <strong>Generar grups</strong> quan tinguis respostes per veure la proposta d'equips.</p>
+          <p class="muted small">Prem <strong>Generar grups</strong> quan tinguis respostes per veure i desar la proposta d'equips.</p>
         </div>
+      </div>
+
+      <!-- CÒPIA DE SEGURETAT I RECUPERACIÓ -->
+      <div class="card no-print">
+        <div class="toolbar" style="margin-bottom:0.5rem;">
+          <div>
+            <h2 style="margin-bottom:0.2rem;">Còpia de seguretat i recuperació</h2>
+            <p class="muted small" style="margin:0;">
+              Desa una còpia completa (.json) o importa fitxers CSV/JSON per recuperar resultats i grups anteriors.
+            </p>
+          </div>
+          <div class="toolbar-group">
+            <button type="button" id="backup-json-btn" class="btn btn-primary btn-sm">Descarregar còpia completa (.json)</button>
+            <button type="button" id="restore-json-btn" class="btn btn-secondary btn-sm">Restaurar còpia (.json)</button>
+            <button type="button" id="import-csv-btn" class="btn btn-secondary btn-sm">Importar resultats (.csv)</button>
+            <button type="button" id="import-groups-csv-btn" class="btn btn-secondary btn-sm">Importar equips (.csv)</button>
+          </div>
+        </div>
+        <input id="restore-json-input" type="file" accept=".json,application/json" class="hidden">
+        <input id="import-csv-input" type="file" accept=".csv,text/csv" class="hidden">
+        <input id="import-groups-csv-input" type="file" accept=".csv,text/csv" class="hidden">
+        <div id="backup-msg" class="alert hidden"></div>
       </div>
 
       <!-- TAULA DE RESULTATS -->

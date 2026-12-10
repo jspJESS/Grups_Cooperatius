@@ -53,8 +53,9 @@ Per no exposar cap contrasenya dins del repositori públic de GitHub, configura 
 |---|---|---|
 | `ACCESS_CODE` | Codi inicial per als alumnes (es pot canviar després al panell `/professor`) | `TUTORIA2026` |
 | `TEACHER_KEY` | Contrasenya per accedir a `/professor` | `clau-segura-tutoria` |
+| `DATABASE_URL` | *(Recomanat en producció)* URL de PostgreSQL (p. ex. Neon o Supabase) perquè no s'esborri res | `postgresql://usuari:pass@host/bd?sslmode=require` |
 | `SESSION_SECRET` | Cadena aleatòria per signar la sessió del professorat | *(cadena llarga aleatòria)* |
-| `DATABASE_PATH` | Ruta del fitxer SQLite (opcional) | `data/grups_cooperatius.db` |
+| `DATABASE_PATH` | Ruta del fitxer SQLite local (si no hi ha `DATABASE_URL`) | `data/grups_cooperatius.db` |
 
 ---
 

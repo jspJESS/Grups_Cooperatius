@@ -6,18 +6,19 @@ import csv
 import hashlib
 import hmac
 import io
+import json
 import os
 import secrets
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .questions import COLOR_ORDER, COLOR_PROFILES, QUESTIONS
-from .scoring import compute_results, generate_cooperative_groups
+from .questions import COLOR_ORDER, COLOR_PROFILES, QUESTIONS, ColorKey
+from .scoring import build_results_from_sums, compute_results, generate_cooperative_groups
 from .storage import Storage
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -68,8 +69,44 @@ class GenerateGroupsRequest(BaseModel):
     class_group: str = Field(default="", max_length=60)
 
 
+class SaveGroupsRequest(BaseModel):
+    class_group: str = Field(default="", max_length=60)
+    groups: list[dict[str, Any]]
+
+
 class ExportGroupsRequest(BaseModel):
     groups: list[dict[str, Any]]
+
+
+class RestoreBackupRequest(BaseModel):
+    content: str = Field(..., min_length=2)
+    replace_existing: bool = False
+
+
+class ImportCsvRequest(BaseModel):
+    content: str = Field(..., min_length=2)
+    class_group: str = Field(default="", max_length=60)
+    replace_existing: bool = False
+
+
+def _parse_color_name(raw_name: str) -> ColorKey:
+    cleaned = raw_name.strip().casefold()
+    for key in COLOR_ORDER:
+        if cleaned == key or cleaned == COLOR_PROFILES[key].name.casefold():
+            return key
+    raise ValueError(f"Color desconegut al CSV: '{raw_name}'")
+
+
+def _read_csv_rows(content: str) -> list[dict[str, str]]:
+    text = content.lstrip("\ufeff").strip()
+    if not text:
+        raise ValueError("El fitxer CSV està buit.")
+    sample = text.splitlines()[0]
+    delimiter = ";" if sample.count(";") >= sample.count(",") else ","
+    reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
+    if not reader.fieldnames:
+        raise ValueError("El CSV no té capçaleres vàlides.")
+    return list(reader)
 
 
 def create_app(
@@ -77,8 +114,13 @@ def create_app(
     default_access_code: str | None = None,
     teacher_key: str | None = None,
     session_secret: str | None = None,
+    database_url: str | None = None,
 ) -> FastAPI:
-    storage = Storage(db_path=db_path, default_access_code=default_access_code)
+    storage = Storage(
+        db_path=db_path,
+        default_access_code=default_access_code,
+        database_url=database_url,
+    )
     resolved_teacher_key = (
         teacher_key if teacher_key is not None else os.environ.get("TEACHER_KEY", "profe1234")
     ).strip()
@@ -92,7 +134,7 @@ def create_app(
     app = FastAPI(
         title="Els 4 Colors de la Meva Personalitat",
         description="Test de personalitat i generador de grups cooperatius per a tutoria",
-        version="1.0.0",
+        version="1.1.0",
     )
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
@@ -128,7 +170,7 @@ def create_app(
 
     @app.get("/health")
     def healthcheck() -> dict[str, str]:
-        return {"status": "ok"}
+        return {"status": "ok", "backend": storage.backend}
 
     # --- API per a l'alumnat ---
     @app.post("/api/verify-code")
@@ -159,25 +201,21 @@ def create_app(
         student_name = payload.student_name.strip()
         if len(student_name) < 2:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=422,
                 detail="Escriu el teu nom i cognoms (mínim 2 caràcters).",
             )
 
         try:
             results = compute_results(payload.answers)
         except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=str(exc),
-            ) from exc
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-        saved = storage.save_submission(
+        return storage.save_submission(
             student_name=student_name,
             class_group=payload.class_group,
             answers=payload.answers,
             results=results,
         )
-        return saved
 
     # --- API per al professorat ---
     @app.get("/api/teacher/status")
@@ -185,6 +223,7 @@ def create_app(
         return {
             "authenticated": _is_teacher_authenticated(request),
             "using_default_key": using_default_teacher_key,
+            "backend": storage.backend,
         }
 
     @app.post("/api/teacher/login")
@@ -224,10 +263,7 @@ def create_app(
                 is_open=payload.is_open,
             )
         except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=str(exc),
-            ) from exc
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.get("/api/teacher/submissions", dependencies=[Depends(require_teacher)])
     def list_submissions(class_group: str = "") -> dict[str, Any]:
@@ -252,7 +288,18 @@ def create_app(
     @app.delete("/api/teacher/submissions", dependencies=[Depends(require_teacher)])
     def clear_submissions(class_group: str = "") -> dict[str, Any]:
         removed = storage.clear_submissions(class_group=class_group or None)
+        storage.clear_saved_groups(class_group=class_group or None)
         return {"ok": True, "removed": removed}
+
+    # --- Grups cooperatius persistents ---
+    @app.get("/api/teacher/groups", dependencies=[Depends(require_teacher)])
+    def get_saved_groups(class_group: str = "") -> dict[str, Any]:
+        saved = storage.get_saved_groups(class_group=class_group or None)
+        return {
+            "total_groups": len(saved["groups"]),
+            "updated_at": saved["updated_at"],
+            "groups": saved["groups"],
+        }
 
     @app.post("/api/teacher/groups", dependencies=[Depends(require_teacher)])
     def create_groups(payload: GenerateGroupsRequest) -> dict[str, Any]:
@@ -264,22 +311,38 @@ def create_app(
                 mode=payload.mode,
             )
         except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=str(exc),
-            ) from exc
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        saved = storage.save_groups(groups, class_group=payload.class_group or None)
         return {
             "total_students": len(submissions),
             "total_groups": len(groups),
             "mode": payload.mode,
+            "updated_at": saved["updated_at"],
             "groups": groups,
         }
 
+    @app.put("/api/teacher/groups", dependencies=[Depends(require_teacher)])
+    def update_saved_groups(payload: SaveGroupsRequest) -> dict[str, Any]:
+        saved = storage.save_groups(payload.groups, class_group=payload.class_group or None)
+        return {
+            "ok": True,
+            "total_groups": len(saved["groups"]),
+            "updated_at": saved["updated_at"],
+            "groups": saved["groups"],
+        }
+
+    @app.delete("/api/teacher/groups", dependencies=[Depends(require_teacher)])
+    def delete_saved_groups(class_group: str = "") -> dict[str, bool]:
+        storage.clear_saved_groups(class_group=class_group or None)
+        return {"ok": True}
+
+    # --- Exportació i importació (CSV i JSON) ---
     @app.get("/api/teacher/export.csv", dependencies=[Depends(require_teacher)])
     def export_submissions_csv(class_group: str = "") -> StreamingResponse:
         submissions = storage.list_submissions(class_group=class_group or None)
         output = io.StringIO()
-        output.write("\ufeff")  # UTF-8 BOM perquè l'Excel de Windows reconegui els accents catalans
+        output.write("\ufeff")
         writer = csv.writer(output, delimiter=";")
         writer.writerow(
             [
@@ -350,8 +413,12 @@ def create_app(
             group_name = group.get("name", f"Equip {group.get('group_number', '')}")
             for member in group.get("members", []):
                 sums = member.get("sums", {})
-                p_name = COLOR_PROFILES.get(member.get("predominant_color", "vermell"), COLOR_PROFILES["vermell"]).name
-                s_name = COLOR_PROFILES.get(member.get("secondary_color", "groc"), COLOR_PROFILES["groc"]).name
+                p_name = COLOR_PROFILES.get(
+                    member.get("predominant_color", "vermell"), COLOR_PROFILES["vermell"]
+                ).name
+                s_name = COLOR_PROFILES.get(
+                    member.get("secondary_color", "groc"), COLOR_PROFILES["groc"]
+                ).name
                 writer.writerow(
                     [
                         group_name,
@@ -370,6 +437,163 @@ def create_app(
             media_type="text/csv; charset=utf-8",
             headers={"Content-Disposition": 'attachment; filename="grups_cooperatius.csv"'},
         )
+
+    @app.get("/api/teacher/backup.json", dependencies=[Depends(require_teacher)])
+    def download_backup_json() -> StreamingResponse:
+        backup = storage.export_backup()
+        content = json.dumps(backup, ensure_ascii=False, indent=2)
+        return StreamingResponse(
+            iter([content]),
+            media_type="application/json; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="grups_cooperatius_copia.json"'},
+        )
+
+    @app.post("/api/teacher/restore.json", dependencies=[Depends(require_teacher)])
+    def restore_backup_json(payload: RestoreBackupRequest) -> dict[str, Any]:
+        try:
+            data = json.loads(payload.content)
+            summary = storage.restore_backup(data, replace_existing=payload.replace_existing)
+        except (json.JSONDecodeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=f"Còpia JSON no vàlida: {exc}") from exc
+        return {"ok": True, **summary}
+
+    @app.post("/api/teacher/import-csv", dependencies=[Depends(require_teacher)])
+    def import_results_csv(payload: ImportCsvRequest) -> dict[str, Any]:
+        try:
+            rows = _read_csv_rows(payload.content)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        required_cols = {"Nom i cognoms", "Vermell (punts)", "Groc (punts)", "Verd (punts)", "Blau (punts)"}
+        if not rows or not required_cols.issubset(set(rows[0].keys())):
+            raise HTTPException(
+                status_code=422,
+                detail="El CSV no correspon al format exportat de resultats (resultats_4colors_*.csv).",
+            )
+
+        if payload.replace_existing:
+            storage.clear_submissions(class_group=payload.class_group or None)
+
+        imported = 0
+        for row in rows:
+            name = (row.get("Nom i cognoms") or "").strip()
+            if not name:
+                continue
+            try:
+                sums: dict[ColorKey, int] = {
+                    "vermell": int(row["Vermell (punts)"]),
+                    "groc": int(row["Groc (punts)"]),
+                    "verd": int(row["Verd (punts)"]),
+                    "blau": int(row["Blau (punts)"]),
+                }
+            except (ValueError, KeyError) as exc:
+                raise HTTPException(
+                    status_code=422, detail=f"Puntuació no vàlida per a '{name}': {exc}"
+                ) from exc
+
+            results = build_results_from_sums(sums=sums)
+            group_val = (row.get("Grup / Classe") or payload.class_group or "").strip()
+            created_at = (row.get("Data (UTC)") or "").strip() or None
+            storage.save_submission(
+                student_name=name,
+                class_group=group_val,
+                answers={},
+                results=results,
+                created_at=created_at,
+            )
+            imported += 1
+
+        return {"ok": True, "imported": imported}
+
+    @app.post("/api/teacher/import-groups-csv", dependencies=[Depends(require_teacher)])
+    def import_groups_csv(payload: ImportCsvRequest) -> dict[str, Any]:
+        try:
+            rows = _read_csv_rows(payload.content)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        required_cols = {"Equip", "Alumne/a", "Color predominant"}
+        if not rows or not required_cols.issubset(set(rows[0].keys())):
+            raise HTTPException(
+                status_code=422,
+                detail="El CSV no correspon al format exportat d'equips (grups_cooperatius.csv).",
+            )
+
+        existing_by_key = {
+            (s["student_name"].strip().casefold(), s["class_group"].strip().casefold()): s
+            for s in storage.list_submissions(class_group=payload.class_group or None)
+        }
+
+        groups_by_name: dict[str, list[dict[str, Any]]] = {}
+        group_order: list[str] = []
+
+        for row in rows:
+            eq_name = (row.get("Equip") or "").strip()
+            st_name = (row.get("Alumne/a") or "").strip()
+            if not eq_name or not st_name:
+                continue
+            cls_group = (row.get("Grup / Classe") or payload.class_group or "").strip()
+            matched = existing_by_key.get((st_name.casefold(), cls_group.casefold()))
+
+            if matched:
+                member = {
+                    "id": matched["id"],
+                    "student_name": matched["student_name"],
+                    "class_group": matched["class_group"],
+                    "predominant_color": matched["predominant_color"],
+                    "secondary_color": matched["secondary_color"],
+                    "sums": matched["sums"],
+                }
+            else:
+                try:
+                    p_color = _parse_color_name(row.get("Color predominant") or "vermell")
+                    s_color = _parse_color_name(row.get("Color secundari") or "groc")
+                except ValueError as exc:
+                    raise HTTPException(status_code=422, detail=str(exc)) from exc
+                sums = {
+                    "vermell": int(row["Vermell"]) if (row.get("Vermell") or "").isdigit() else 0,
+                    "groc": int(row["Groc"]) if (row.get("Groc") or "").isdigit() else 0,
+                    "verd": int(row["Verd"]) if (row.get("Verd") or "").isdigit() else 0,
+                    "blau": int(row["Blau"]) if (row.get("Blau") or "").isdigit() else 0,
+                }
+                member = {
+                    "id": None,
+                    "student_name": st_name,
+                    "class_group": cls_group,
+                    "predominant_color": p_color,
+                    "secondary_color": s_color,
+                    "sums": sums,
+                }
+
+            if eq_name not in groups_by_name:
+                groups_by_name[eq_name] = []
+                group_order.append(eq_name)
+            groups_by_name[eq_name].append(member)
+
+        formatted_groups: list[dict[str, Any]] = []
+        for idx, eq_name in enumerate(group_order, start=1):
+            members = groups_by_name[eq_name]
+            counts = {c: 0 for c in COLOR_ORDER}
+            for m in members:
+                counts[m["predominant_color"]] += 1
+            formatted_groups.append(
+                {
+                    "group_number": idx,
+                    "name": eq_name,
+                    "size": len(members),
+                    "distinct_colors": sum(1 for c in COLOR_ORDER if counts[c] > 0),
+                    "color_counts": counts,
+                    "members": members,
+                }
+            )
+
+        saved = storage.save_groups(formatted_groups, class_group=payload.class_group or None)
+        return {
+            "ok": True,
+            "total_groups": len(formatted_groups),
+            "updated_at": saved["updated_at"],
+            "groups": formatted_groups,
+        }
 
     return app
 

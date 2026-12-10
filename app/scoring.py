@@ -55,19 +55,29 @@ def compute_results(answers: dict[str, int]) -> dict[str, Any]:
                 }
             )
 
-    total_score = sum(sums.values())
-    ranked = sorted(COLOR_ORDER, key=lambda c: (-sums[c], COLOR_ORDER.index(c)))
+    return build_results_from_sums(sums=sums, traits=traits)
+
+
+def build_results_from_sums(
+    sums: dict[ColorKey, int],
+    traits: dict[ColorKey, list[dict[str, Any]]] | None = None,
+) -> dict[str, Any]:
+    """Construeix l'objecte complet de resultats a partir de les sumes dels 4 colors."""
+    normalized_sums: dict[ColorKey, int] = {c: int(sums[c]) for c in COLOR_ORDER}
+    traits_map: dict[ColorKey, list[dict[str, Any]]] = traits or {c: [] for c in COLOR_ORDER}
+
+    total_score = sum(normalized_sums.values())
+    ranked = sorted(COLOR_ORDER, key=lambda c: (-normalized_sums[c], COLOR_ORDER.index(c)))
     predominant = ranked[0]
     secondary = ranked[1]
 
-    # Comprova si hi ha empat al primer lloc
-    top_score = sums[predominant]
-    tied_top = [c for c in ranked if sums[c] == top_score]
+    top_score = normalized_sums[predominant]
+    tied_top = [c for c in ranked if normalized_sums[c] == top_score]
 
     colors_summary: list[dict[str, Any]] = []
     for c in COLOR_ORDER:
         profile = COLOR_PROFILES[c]
-        score = sums[c]
+        score = normalized_sums[c]
         share = (score / total_score) if total_score > 0 else 0.0
         occupancy = score / MAX_SCORE_PER_COLOR
         colors_summary.append(
@@ -81,12 +91,12 @@ def compute_results(answers: dict[str, int]) -> dict[str, Any]:
                 "share_pct": round(share * 100, 1),
                 "occupancy": round(occupancy, 6),
                 "occupancy_pct": round(occupancy * 100, 1),
-                "traits": traits[c],
+                "traits": traits_map[c],
             }
         )
 
     return {
-        "sums": sums,
+        "sums": normalized_sums,
         "total_score": total_score,
         "total_occupancy": round(total_score / MAX_TOTAL_SCORE, 6),
         "total_occupancy_pct": round((total_score / MAX_TOTAL_SCORE) * 100, 1),

@@ -206,3 +206,106 @@ def test_teacher_dashboard_and_cooperative_groups(client: TestClient) -> None:
     csv_res = client.get("/api/teacher/export.csv")
     assert csv_res.status_code == 200
     assert "Alumne vermell 1" in csv_res.text
+
+    # Els grups generats s'han desat automàticament a la BD
+    saved_groups = client.get("/api/teacher/groups", params={"class_group": "4t ESO B"})
+    assert saved_groups.status_code == 200
+    assert saved_groups.json()["total_groups"] == 2
+
+    # Moure un alumne manualment amb PUT /api/teacher/groups i recuperar-ho
+    edited_groups = saved_groups.json()["groups"]
+    moved_member = edited_groups[0]["members"].pop()
+    edited_groups[1]["members"].append(moved_member)
+    put_res = client.put(
+        "/api/teacher/groups",
+        json={"class_group": "4t ESO B", "groups": edited_groups},
+    )
+    assert put_res.status_code == 200
+    reloaded = client.get("/api/teacher/groups", params={"class_group": "4t ESO B"}).json()
+    assert len(reloaded["groups"][0]["members"]) == 3
+    assert len(reloaded["groups"][1]["members"]) == 5
+
+    # Exportació d'equips CSV
+    groups_csv = client.post("/api/teacher/groups/export.csv", json={"groups": reloaded["groups"]})
+    assert groups_csv.status_code == 200
+    assert "Equip 1" in groups_csv.text
+
+
+def test_backup_restore_and_csv_import(tmp_path: Path) -> None:
+    app1 = create_app(
+        db_path=str(tmp_path / "db1.db"),
+        default_access_code="CLASSE26",
+        teacher_key="clau",
+        session_secret="sec",
+    )
+    c1 = TestClient(app1)
+    assert c1.post("/api/teacher/login", json={"teacher_key": "clau"}).status_code == 200
+    c1.post(
+        "/api/submit",
+        json={
+            "access_code": "CLASSE26",
+            "student_name": "Laia Puig",
+            "class_group": "3r A",
+            "answers": EXCEL_SAMPLE_ANSWERS,
+        },
+    )
+    c1.post(
+        "/api/submit",
+        json={
+            "access_code": "CLASSE26",
+            "student_name": "Oriol Martí",
+            "class_group": "3r A",
+            "answers": {q.id: 2 for q in QUESTIONS},
+        },
+    )
+    c1.post("/api/teacher/groups", json={"group_size": 2, "mode": "balanced", "class_group": "3r A"})
+
+    # 1. Còpia JSON completa i restauració en una BD nova
+    backup_json = c1.get("/api/teacher/backup.json").text
+    exported_csv = c1.get("/api/teacher/export.csv").text
+    saved = c1.get("/api/teacher/groups", params={"class_group": "3r A"}).json()["groups"]
+    exported_groups_csv = c1.post("/api/teacher/groups/export.csv", json={"groups": saved}).text
+
+    app2 = create_app(
+        db_path=str(tmp_path / "db2.db"),
+        default_access_code="ALTRA",
+        teacher_key="clau",
+        session_secret="sec",
+    )
+    c2 = TestClient(app2)
+    assert c2.post("/api/teacher/login", json={"teacher_key": "clau"}).status_code == 200
+
+    res_restore = c2.post(
+        "/api/teacher/restore.json",
+        json={"content": backup_json, "replace_existing": True},
+    )
+    assert res_restore.status_code == 200
+    assert res_restore.json()["imported_submissions"] == 2
+    assert res_restore.json()["restored_group_sets"] == 1
+    assert c2.get("/api/teacher/submissions").json()["total"] == 2
+    assert c2.get("/api/teacher/groups", params={"class_group": "3r A"}).json()["total_groups"] == 1
+
+    # 2. Importació des dels CSV exportats en una tercera BD buida
+    app3 = create_app(
+        db_path=str(tmp_path / "db3.db"),
+        default_access_code="CLASSE26",
+        teacher_key="clau",
+        session_secret="sec",
+    )
+    c3 = TestClient(app3)
+    assert c3.post("/api/teacher/login", json={"teacher_key": "clau"}).status_code == 200
+    imp_res = c3.post(
+        "/api/teacher/import-csv",
+        json={"content": exported_csv, "class_group": "", "replace_existing": False},
+    )
+    assert imp_res.status_code == 200
+    assert imp_res.json()["imported"] == 2
+
+    imp_grp = c3.post(
+        "/api/teacher/import-groups-csv",
+        json={"content": exported_groups_csv, "class_group": "3r A"},
+    )
+    assert imp_grp.status_code == 200
+    assert imp_grp.json()["total_groups"] == 1
+    assert c3.get("/api/teacher/groups", params={"class_group": "3r A"}).json()["total_groups"] == 1
+
